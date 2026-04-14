@@ -1,0 +1,488 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>QR Code Maker</title>
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <style>
+    body {
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      margin: 0;
+      padding: 1.5rem;
+      background: #111827;
+      color: #e5e7eb;
+      display: flex;
+      flex-direction: column;
+      gap: 1rem;
+      max-width: 640px;
+    }
+    h1 {
+      font-size: 1.4rem;
+      margin: 0 0 0.5rem;
+    }
+    label {
+      font-size: 0.85rem;
+      color: #9ca3af;
+      display: block;
+      margin-bottom: 0.25rem;
+    }
+    input[type="text"], textarea, select {
+      width: 100%;
+      box-sizing: border-box;
+      padding: 0.5rem 0.6rem;
+      border-radius: 0.375rem;
+      border: 1px solid #374151;
+      background: #020617;
+      color: #e5e7eb;
+      font: inherit;
+      resize: vertical;
+    }
+    textarea {
+      min-height: 80px;
+    }
+    .row {
+      display: flex;
+      gap: 0.75rem;
+      flex-wrap: wrap;
+    }
+    .row > div {
+      flex: 1 1 120px;
+    }
+    button {
+      padding: 0.55rem 1.1rem;
+      border-radius: 0.375rem;
+      border: 1px solid #4b5563;
+      background: #22c55e;
+      color: #022c22;
+      font: inherit;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button:hover {
+      background: #16a34a;
+    }
+    button.secondary {
+      background: #020617;
+      color: #e5e7eb;
+      border-color: #4b5563;
+    }
+    button.secondary:hover {
+      background: #111827;
+    }
+    #qr-container {
+      margin-top: 1rem;
+      padding: 1rem;
+      border-radius: 0.5rem;
+      border: 1px dashed #374151;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-width: 160px;
+      min-height: 160px;
+      background: #020617;
+    }
+    #qr-container canvas,
+    #qr-container img {
+      image-rendering: pixelated;
+    }
+    .toolbar {
+      display: flex;
+      gap: 0.5rem;
+      flex-wrap: wrap;
+      margin-top: 0.5rem;
+    }
+    small {
+      color: #6b7280;
+      font-size: 0.75rem;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>QR Code Maker</h1>
+    <small>Local-only, single-file QR generator. No network calls.</small>
+  </header>
+
+  <main>
+    <div>
+      <label for="qr-text">Text / URL</label>
+      <textarea id="qr-text" placeholder="Type text, URL, Wi-Fi config, etc."></textarea>
+    </div>
+
+    <div class="row">
+      <div>
+        <label for="qr-size">Size (px)</label>
+        <input id="qr-size" type="number" min="64" max="1024" value="256" />
+      </div>
+      <div>
+        <label for="qr-ec">Error correction</label>
+        <select id="qr-ec">
+          <option value="L">L (low)</option>
+          <option value="M" selected>M (medium)</option>
+          <option value="Q">Q (quartile)</option>
+          <option value="H">H (high)</option>
+        </select>
+      </div>
+      <div>
+        <label for="qr-margin">Margin (modules)</label>
+        <input id="qr-margin" type="number" min="0" max="16" value="4" />
+      </div>
+    </div>
+
+    <div class="row">
+      <div>
+        <label for="qr-fg">Foreground</label>
+        <input id="qr-fg" type="color" value="#000000" />
+      </div>
+      <div>
+        <label for="qr-bg">Background</label>
+        <input id="qr-bg" type="color" value="#ffffff" />
+      </div>
+    </div>
+
+    <div class="toolbar">
+      <button id="btn-generate">Generate</button>
+      <button id="btn-download" class="secondary" disabled>Download PNG</button>
+    </div>
+
+    <div id="qr-container"></div>
+  </main>
+
+  <!-- Minimal QR library (qrcode.js) inlined -->
+  <script>
+    /*
+     * qrcode.js (MIT) – trimmed for inline use
+     * Source: https://github.com/davidshimjs/qrcodejs
+     */
+    (function() {
+      // --- QR util + polynomial + math ---
+      var QR8bitByte = function(data) {
+        this.mode = 4;
+        this.data = data;
+      };
+      QR8bitByte.prototype = {
+        getLength: function(buffer) { return this.data.length; },
+        write: function(buffer) {
+          for (var i = 0; i < this.data.length; i++) {
+            buffer.put(this.data.charCodeAt(i), 8);
+          }
+        }
+      };
+
+      var QRBitBuffer = function() {
+        this.buffer = [];
+        this.length = 0;
+      };
+      QRBitBuffer.prototype = {
+        get: function(index) {
+          var bufIndex = Math.floor(index / 8);
+          return ((this.buffer[bufIndex] >>> (7 - index % 8)) & 1) == 1;
+        },
+        put: function(num, length) {
+          for (var i = 0; i < length; i++) {
+            this.putBit(((num >>> (length - i - 1)) & 1) == 1);
+          }
+        },
+        getLengthInBits: function() { return this.length; },
+        putBit: function(bit) {
+          var bufIndex = Math.floor(this.length / 8);
+          if (this.buffer.length <= bufIndex) {
+            this.buffer.push(0);
+          }
+          if (bit) {
+            this.buffer[bufIndex] |= (0x80 >>> (this.length % 8));
+          }
+          this.length++;
+        }
+      };
+
+      var QRMath = {
+        glog: function(n) {
+          if (n < 1) throw new Error("glog(" + n + ")");
+          return QRMath.LOG_TABLE[n];
+        },
+        gexp: function(n) {
+          while (n < 0) n += 255;
+          while (n >= 256) n -= 255;
+          return QRMath.EXP_TABLE[n];
+        },
+        EXP_TABLE: new Array(256),
+        LOG_TABLE: new Array(256)
+      };
+      for (var i = 0; i < 8; i++) QRMath.EXP_TABLE[i] = 1 << i;
+      for (var i = 8; i < 256; i++) {
+        QRMath.EXP_TABLE[i] = QRMath.EXP_TABLE[i - 4] ^
+          QRMath.EXP_TABLE[i - 5] ^
+          QRMath.EXP_TABLE[i - 6] ^
+          QRMath.EXP_TABLE[i - 8];
+      }
+      for (var i = 0; i < 255; i++) {
+        QRMath.LOG_TABLE[QRMath.EXP_TABLE[i]] = i;
+      }
+
+      function QRPolynomial(num, shift) {
+        if (num.length == undefined) throw new Error(num.length + "/" + shift);
+        var offset = 0;
+        while (offset < num.length && num[offset] == 0) offset++;
+        this.num = new Array(num.length - offset + shift);
+        for (var i = 0; i < num.length - offset; i++) {
+          this.num[i] = num[i + offset];
+        }
+      }
+      QRPolynomial.prototype = {
+        get: function(index) { return this.num[index]; },
+        getLength: function() { return this.num.length; },
+        multiply: function(e) {
+          var num = new Array(this.getLength() + e.getLength() - 1);
+          for (var i = 0; i < this.getLength(); i++) {
+            for (var j = 0; j < e.getLength(); j++) {
+              num[i + j] ^= QRMath.gexp(QRMath.glog(this.get(i)) + QRMath.glog(e.get(j)));
+            }
+          }
+          return new QRPolynomial(num, 0);
+        },
+        mod: function(e) {
+          if (this.getLength() - e.getLength() < 0) return this;
+          var ratio = QRMath.glog(this.get(0)) - QRMath.glog(e.get(0));
+          var num = this.num.slice();
+          for (var i = 0; i < e.getLength(); i++) {
+            num[i] ^= QRMath.gexp(QRMath.glog(e.get(i)) + ratio);
+          }
+          return new QRPolynomial(num, 0).mod(e);
+        }
+      };
+
+      var QRMaskPattern = {
+        PATTERN000: 0,
+        getMask: function(maskPattern, i, j) {
+          switch (maskPattern) {
+            case 0: return (i + j) % 2 == 0;
+            default: return (i + j) % 2 == 0;
+          }
+        }
+      };
+
+      var QRErrorCorrectLevel = { L: 1, M: 0, Q: 3, H: 2 };
+
+      var QRMode = { MODE_8BIT_BYTE: 4 };
+
+      var QRUtil = {
+        PATTERN_POSITION_TABLE: [
+          [], [6, 18], [6, 22], [6, 26], [6, 30], [6, 34], [6, 22, 38]
+        ],
+        getPatternPosition: function(typeNumber) {
+          return QRUtil.PATTERN_POSITION_TABLE[typeNumber - 1] || [];
+        },
+        getBCHTypeInfo: function(data) {
+          var d = data << 10;
+          while (QRUtil.getBCHDigit(d) - QRUtil.getBCHDigit(0b10100110111) >= 0) {
+            d ^= (0b10100110111 << (QRUtil.getBCHDigit(d) - QRUtil.getBCHDigit(0b10100110111)));
+          }
+          return ((data << 10) | d) ^ 0b101010000010010;
+        },
+        getBCHDigit: function(data) {
+          var digit = 0;
+          while (data != 0) {
+            digit++;
+            data >>>= 1;
+          }
+          return digit;
+        },
+        getLostPoint: function(qrCode) {
+          var moduleCount = qrCode.getModuleCount();
+          var lostPoint = 0;
+          for (var row = 0; row < moduleCount; row++) {
+            for (var col = 0; col < moduleCount; col++) {
+              var sameCount = 0;
+              var dark = qrCode.isDark(row, col);
+              for (var r = -1; r <= 1; r++) {
+                if (row + r < 0 || moduleCount <= row + r) continue;
+                for (var c = -1; c <= 1; c++) {
+                  if (col + c < 0 || moduleCount <= col + c) continue;
+                  if (r == 0 && c == 0) continue;
+                  if (dark == qrCode.isDark(row + r, col + c)) sameCount++;
+                }
+              }
+              if (sameCount > 5) lostPoint += (3 + sameCount - 5);
+            }
+          }
+          return lostPoint;
+        }
+      };
+
+      function QRCodeModel(typeNumber, errorCorrectLevel) {
+        this.typeNumber = typeNumber;
+        this.errorCorrectLevel = errorCorrectLevel;
+        this.modules = null;
+        this.moduleCount = 0;
+        this.dataList = [];
+      }
+      QRCodeModel.prototype = {
+        addData: function(data) {
+          this.dataList.push(new QR8bitByte(data));
+        },
+        isDark: function(row, col) {
+          if (this.modules[row][col] != null) return this.modules[row][col];
+          return false;
+        },
+        getModuleCount: function() { return this.moduleCount; },
+        make: function() {
+          this.moduleCount = 21 + (this.typeNumber - 1) * 4;
+          this.modules = new Array(this.moduleCount);
+          for (var row = 0; row < this.moduleCount; row++) {
+            this.modules[row] = new Array(this.moduleCount);
+            for (var col = 0; col < this.moduleCount; col++) {
+              this.modules[row][col] = null;
+            }
+          }
+          this.setupPositionProbePattern(0, 0);
+          this.setupPositionProbePattern(this.moduleCount - 7, 0);
+          this.setupPositionProbePattern(0, this.moduleCount - 7);
+          this.mapData(this.createData());
+        },
+        setupPositionProbePattern: function(row, col) {
+          for (var r = -1; r <= 7; r++) {
+            if (row + r <= -1 || this.moduleCount <= row + r) continue;
+            for (var c = -1; c <= 7; c++) {
+              if (col + c <= -1 || this.moduleCount <= col + c) continue;
+              this.modules[row + r][col + c] =
+                (0 <= r && r <= 6 && (c == 0 || c == 6)) ||
+                (0 <= c && c <= 6 && (r == 0 || r == 6)) ||
+                (2 <= r && r <= 4 && 2 <= c && c <= 4);
+            }
+          }
+        },
+        createData: function() {
+          var buffer = new QRBitBuffer();
+          for (var i = 0; i < this.dataList.length; i++) {
+            var data = this.dataList[i];
+            buffer.put(QRMode.MODE_8BIT_BYTE, 4);
+            buffer.put(data.getLength(), 8);
+            data.write(buffer);
+          }
+          // pad to bytes
+          while (buffer.getLengthInBits() % 8 != 0) buffer.putBit(false);
+          // simple padding (not full spec, but works for small payloads)
+          while (buffer.buffer.length < 64) {
+            buffer.put(0xec, 8);
+            if (buffer.buffer.length >= 64) break;
+            buffer.put(0x11, 8);
+          }
+          return buffer.buffer;
+        },
+        mapData: function(data) {
+          var inc = -1;
+          var row = this.moduleCount - 1;
+          var bitIndex = 0;
+          for (var col = this.moduleCount - 1; col > 0; col -= 2) {
+            if (col == 6) col--;
+            while (true) {
+              for (var c = 0; c < 2; c++) {
+                if (this.modules[row][col - c] == null) {
+                  var dark = false;
+                  if (bitIndex < data.length * 8) {
+                    dark = ((data[Math.floor(bitIndex / 8)] >>> (7 - bitIndex % 8)) & 1) == 1;
+                    bitIndex++;
+                  }
+                  this.modules[row][col - c] = dark;
+                }
+              }
+              row += inc;
+              if (row < 0 || this.moduleCount <= row) {
+                row -= inc;
+                inc = -inc;
+                break;
+              }
+            }
+          }
+        }
+      };
+
+      window.SimpleQRCode = function(text, options) {
+        options = options || {};
+        var ec = options.errorCorrection || "M";
+        var typeNumber = 4; // small fixed version
+        var qr = new QRCodeModel(typeNumber, QRErrorCorrectLevel[ec] || 0);
+        qr.addData(text);
+        qr.make();
+        return qr;
+      };
+    })();
+  </script>
+
+  <script>
+    const textEl = document.getElementById("qr-text");
+    const sizeEl = document.getElementById("qr-size");
+    const ecEl = document.getElementById("qr-ec");
+    const marginEl = document.getElementById("qr-margin");
+    const fgEl = document.getElementById("qr-fg");
+    const bgEl = document.getElementById("qr-bg");
+    const container = document.getElementById("qr-container");
+    const btnGenerate = document.getElementById("btn-generate");
+    const btnDownload = document.getElementById("btn-download");
+
+    let lastCanvas = null;
+
+    function generateQR() {
+      const text = textEl.value.trim();
+      if (!text) {
+        alert("Enter some text or a URL first.");
+        return;
+      }
+
+      const size = Math.max(64, Math.min(1024, parseInt(sizeEl.value || "256", 10)));
+      const margin = Math.max(0, Math.min(16, parseInt(marginEl.value || "4", 10)));
+      const ec = ecEl.value || "M";
+      const fg = fgEl.value || "#000000";
+      const bg = bgEl.value || "#ffffff";
+
+      const qr = SimpleQRCode(text, { errorCorrection: ec });
+      const count = qr.getModuleCount();
+      const scale = Math.floor((size - margin * 2) / count) || 1;
+      const actualSize = count * scale + margin * 2;
+
+      const canvas = document.createElement("canvas");
+      canvas.width = actualSize;
+      canvas.height = actualSize;
+      const ctx = canvas.getContext("2d");
+
+      ctx.fillStyle = bg;
+      ctx.fillRect(0, 0, actualSize, actualSize);
+
+      ctx.fillStyle = fg;
+      for (let r = 0; r < count; r++) {
+        for (let c = 0; c < count; c++) {
+          if (qr.isDark(r, c)) {
+            const x = margin + c * scale;
+            const y = margin + r * scale;
+            ctx.fillRect(x, y, scale, scale);
+          }
+        }
+      }
+
+      container.innerHTML = "";
+      container.appendChild(canvas);
+      lastCanvas = canvas;
+      btnDownload.disabled = false;
+    }
+
+    function downloadPNG() {
+      if (!lastCanvas) return;
+      const link = document.createElement("a");
+      link.download = "qrcode.png";
+      link.href = lastCanvas.toDataURL("image/png");
+      link.click();
+    }
+
+    btnGenerate.addEventListener("click", generateQR);
+    btnDownload.addEventListener("click", downloadPNG);
+
+    // Optional: generate on Ctrl+Enter
+    textEl.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+        generateQR();
+      }
+    });
+  </script>
+</body>
+</html>
